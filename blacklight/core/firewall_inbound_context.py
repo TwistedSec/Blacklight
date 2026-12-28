@@ -1,0 +1,88 @@
+from dataclasses import dataclass, field
+
+from blacklight.core.firewall_profile_context import (
+    derive_firewall_profile_usage,
+)
+from blacklight.models.firewall import FirewallProfileSnapshot
+from blacklight.models.network import (
+    NetworkConnectionProfileSnapshot,
+)
+
+
+@dataclass(frozen=True)
+class InboundPolicyContext:
+    profile_name: str
+    active: bool | None
+    enabled: bool
+    default_inbound_action: str | None
+
+    interface_aliases: tuple[str, ...] = field(
+        default_factory=tuple
+    )
+
+
+def derive_inbound_policy_context(
+    firewall_profiles: tuple[
+        FirewallProfileSnapshot,
+        ...
+    ],
+    network_profiles: tuple[
+        NetworkConnectionProfileSnapshot,
+        ...
+    ],
+) -> tuple[InboundPolicyContext, ...]:
+    usage = derive_firewall_profile_usage(
+        tuple(
+            profile.profile_name
+            for profile in firewall_profiles
+        ),
+        network_profiles,
+    )
+
+    usage_by_name = {
+        item.profile_name.casefold(): item
+        for item in usage
+    }
+
+    results = []
+
+    for profile in firewall_profiles:
+        profile_usage = usage_by_name.get(
+            profile.profile_name.casefold()
+        )
+
+        if profile_usage is None:
+            active = None
+            interface_aliases = ()
+        else:
+            active = profile_usage.active
+            interface_aliases = (
+                profile_usage.interface_aliases
+            )
+
+        results.append(
+            InboundPolicyContext(
+                profile_name=profile.profile_name,
+                active=active,
+                enabled=profile.enabled,
+                default_inbound_action=(
+                    profile.default_inbound_action
+                ),
+                interface_aliases=interface_aliases,
+            )
+        )
+
+    return tuple(results)
+
+
+def get_active_inbound_policy_context(
+    contexts: tuple[
+        InboundPolicyContext,
+        ...
+    ],
+) -> tuple[InboundPolicyContext, ...]:
+    return tuple(
+        context
+        for context in contexts
+        if context.active is True
+    )

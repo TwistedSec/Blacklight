@@ -368,6 +368,9 @@ class BlacklightWindow(QMainWindow):
         self,
         loaded_baseline,
     ) -> None:
+        if self._background_thread is not None:
+            return
+
         current_directory = (
             QFileDialog.getExistingDirectory(
                 self,
@@ -511,6 +514,10 @@ class BlacklightWindow(QMainWindow):
         self,
         loaded_baseline,
     ) -> None:
+        # Never start another operation while a worker is active.
+        if self._background_thread is not None:
+            return
+
         dialog = ReportContextDialog(self)
 
         if dialog.exec() != QDialog.Accepted:
@@ -670,16 +677,87 @@ class BlacklightWindow(QMainWindow):
         self,
         evidence_root: str | Path,
     ) -> str | None:
-        owners = list(
-            list_workspace_owners(evidence_root)
+        root = Path(evidence_root)
+        markers = (
+            "machine-history.json",
+            "baseline-record.json",
+            "scan.json",
         )
+
+        try:
+            # Do not treat saved evidence or its workspace as
+            # a new storage root. Preserve existing artifacts.
+            nested = any(
+                (directory / marker).exists()
+                for directory in (root, *root.parents)
+                for marker in markers
+            )
+
+            if not nested and root.is_dir():
+                nested = any(
+                    child.is_dir()
+                    and (
+                        (child / "machine-history.json").exists()
+                        or (
+                            child / "baseline" / "baseline-record.json"
+                        ).exists()
+                        or (child / "baseline" / "scan.json").exists()
+                    )
+                    for child in root.iterdir()
+                )
+
+            if nested:
+                QMessageBox.warning(
+                    self,
+                    "Choose Evidence Storage Root",
+                    (
+                        "Select the storage root containing organization "
+                        "folders, not an existing organization, machine, "
+                        "baseline, or saved scan directory."
+                    ),
+                )
+                return None
+
+            owners = list(
+                list_workspace_owners(evidence_root)
+            )
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Evidence Storage Unavailable",
+                str(exc),
+            )
+            return None
+
+        # Report context suggests ownership but does not
+        # override the operator's explicit storage selection.
+        context = getattr(
+            getattr(self, "current_workspace", None),
+            "report_context",
+            None,
+        )
+        organization = getattr(context, "organization", None)
+        selected_index = 0
+
+        if isinstance(organization, str) and organization.strip():
+            suggested_owner = sanitize_folder_component(
+                organization.strip()
+            )
+
+            for index, owner in enumerate(owners):
+                if owner.casefold() == suggested_owner.casefold():
+                    selected_index = index
+                    break
+            else:
+                owners.append(suggested_owner)
+                selected_index = len(owners) - 1
 
         owner_name, accepted = QInputDialog.getItem(
             self,
             "Evidence Owner",
             "Business / Organization / User:",
             owners,
-            0,
+            selected_index,
             True,
         )
 
@@ -700,7 +778,7 @@ class BlacklightWindow(QMainWindow):
         parent_directory = (
             QFileDialog.getExistingDirectory(
                 self,
-                "Choose Comparison Location",
+                "Choose Evidence Storage Root",
             )
         )
 
@@ -767,7 +845,7 @@ class BlacklightWindow(QMainWindow):
 
         parent_directory = QFileDialog.getExistingDirectory(
             self,
-            "Choose Evidence Location",
+            "Choose Evidence Storage Root",
         )
         if not parent_directory:
             return
@@ -818,7 +896,7 @@ class BlacklightWindow(QMainWindow):
         parent_directory = (
             QFileDialog.getExistingDirectory(
                 self,
-                "Choose Baseline Location",
+                "Choose Evidence Storage Root",
             )
         )
 
@@ -1286,6 +1364,14 @@ class BlacklightWindow(QMainWindow):
         busy: bool,
     ) -> None:
         enabled = not busy
+
+        # A comparison setup has its own workflow action.
+        # Disable it during collection or background processing.
+        widget = getattr(
+            self, "current_workspace_widget", None
+        )
+        if isinstance(widget, ComparisonSetupWorkspaceWidget):
+            widget.action_button.setEnabled(enabled)
 
         self.evidence_scan_button.setEnabled(
             enabled

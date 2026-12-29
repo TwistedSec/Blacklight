@@ -53,6 +53,8 @@ An unavailable or uncollected observation must not automatically be interpreted 
 
 Blacklight provides four primary investigation workflows.
 
+See the [operator guide](HOW-TO.md) for step-by-step instructions.
+
 ### Evidence Scan
 
 Collect and review the current system state without requiring an existing baseline. Evidence can be independently saved as a JSON scan artifact and documented through PDF reporting.
@@ -182,7 +184,7 @@ Run the complete test suite from the repository root:
 
     python -m unittest discover -s tests
 
-The public v1.0 source tree passed 1,650 automated tests during release preparation.
+The public v1.0 source tree passed 1,654 automated tests during release preparation.
 
 ## Limitations
 

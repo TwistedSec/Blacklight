@@ -913,6 +913,62 @@ class BlacklightMainWindowTests(
         )
 
 
+    def test_comparison_setup_action_respects_busy_state(self):
+        loaded = unittest.mock.Mock()
+        loaded.baseline_record.baseline_id = "baseline-001"
+        loaded.baseline_record.revision = 1
+
+        metadata = loaded.baseline.metadata
+        metadata.hostname = "BASELINE-PC"
+        metadata.scan_id = "scan-baseline-001"
+        metadata.windows_name = "Windows 11 Pro"
+        metadata.windows_build = "26100"
+        metadata.completed_at = "2026-10-01T10:05:00-04:00"
+
+        for setup in (
+            self.window._complete_live_comparison_setup,
+            self.window._complete_saved_comparison_setup,
+        ):
+            with self.subTest(setup=setup.__name__):
+                setup(loaded)
+                button = self.window.current_workspace_widget.action_button
+
+                self.assertTrue(button.isEnabled())
+                self.window._set_scan_busy(True)
+                try:
+                    self.assertFalse(button.isEnabled())
+                finally:
+                    self.window._set_scan_busy(False)
+
+                self.assertTrue(button.isEnabled())
+
+
+    def test_comparison_setup_action_blocks_duplicate_operations(self):
+        self.window._background_thread = object()
+
+        try:
+            with patch(
+                "blacklight.ui.main_window.ReportContextDialog"
+            ) as context_dialog, patch(
+                "blacklight.ui.main_window.QFileDialog.getExistingDirectory",
+                return_value="",
+            ) as directory_dialog, patch.object(
+                self.window, "_start_scan_operation"
+            ) as start_scan:
+                context_dialog.return_value.exec.return_value = QDialog.Rejected
+
+                self.window._start_live_comparison_from_loaded_baseline(
+                    object()
+                )
+                self.window._select_saved_comparison_scan(object())
+
+                context_dialog.assert_not_called()
+                directory_dialog.assert_not_called()
+                start_scan.assert_not_called()
+        finally:
+            self.window._background_thread = None
+
+
     def test_live_comparison_start_cancel_preserves_ready_baseline(
         self,
     ):
@@ -1819,6 +1875,77 @@ class BlacklightMainWindowTests(
             selected,
             "Example Business",
         )
+
+    def test_workspace_owner_suggests_report_organization(self):
+        from types import SimpleNamespace
+
+        existing = ["Existing Business", "Sample User"]
+
+        for name, expected, index in (
+            ("sample user", existing, 1),
+            ("New Business", existing + ["New Business"], 2),
+        ):
+            with self.subTest(name=name):
+                self.window.current_workspace = SimpleNamespace(
+                    report_context=SimpleNamespace(
+                        organization=name,
+                    ),
+                )
+
+                with patch(
+                    "blacklight.ui.main_window.list_workspace_owners",
+                    return_value=tuple(existing),
+                ), patch(
+                    "blacklight.ui.main_window.QInputDialog.getItem",
+                    return_value=(expected[index], True),
+                ) as dialog:
+                    selected = self.window._select_workspace_owner(
+                        r"E:\SyntheticEvidence"
+                    )
+
+                self.assertEqual(dialog.call_args.args[3], expected)
+                self.assertEqual(dialog.call_args.args[4], index)
+                self.assertTrue(dialog.call_args.args[5])
+                self.assertEqual(selected, expected[index])
+
+
+    def test_workspace_owner_rejects_nested_evidence_root(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            owner = root / "Example Business"
+            machine = owner / "Office 01"
+            baseline = machine / "baseline"
+            baseline.mkdir(parents=True)
+
+            (machine / "machine-history.json").write_text(
+                '{"machine_id": "bl-test-machine"}',
+                encoding="utf-8",
+            )
+            (baseline / "baseline-record.json").write_text(
+                "{}",
+                encoding="utf-8",
+            )
+
+            with patch(
+                "blacklight.ui.main_window.QInputDialog.getItem",
+                return_value=("Example Business", True),
+            ) as dialog, patch(
+                "blacklight.ui.main_window.QMessageBox.warning",
+            ) as warning:
+                for invalid_root in (owner, machine, baseline):
+                    with self.subTest(root=invalid_root.name):
+                        self.assertIsNone(
+                            self.window._select_workspace_owner(
+                                invalid_root
+                            )
+                        )
+
+                dialog.assert_not_called()
+                self.assertEqual(warning.call_count, 3)
+
 
     @patch(
         "blacklight.ui.main_window.QInputDialog."
